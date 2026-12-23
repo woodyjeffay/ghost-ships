@@ -305,8 +305,8 @@ A 60 m blob is unlikely to be a 300 m tanker.</li>
 <p>"None of these" is always an option, and often the likeliest. If two detections in one image both point to the
 same vessel, it can only be one of them, so the probabilities are worked out together.</p>
 <h2>5. Check it</h2>
-<p>The <a href="index.html#accuracy">accuracy figures</a> come from hiding ships whose identity is known and seeing
-whether the method finds them. Settings were tuned on scenes from 3 to 5 March and tested on scenes from 7 to 11 March.
+<p>The <a href="index.html#accuracy">accuracy figures</a> come from taking ships whose identity is known, deleting
+their AIS around the image time, and seeing whether the method finds them. Settings were tuned on scenes from 3 to 5 March and tested on scenes from 7 to 11 March.
 Silences were drawn from the real spread of AIS gaps in this data (most are under an hour).</p>
 <h2>What this cannot tell you</h2>
 <ul>
