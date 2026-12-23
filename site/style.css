@@ -15,7 +15,7 @@ select { max-width: 100%; }
 .map { width: 100%; max-width: 640px; height: auto; border: 2px solid #000000; display: block; }
 .pic { border: 2px solid #000000; max-width: 100%; height: auto; display: block; }
 .ghost { border-top: 2px solid #000000; }
-.sel rect { fill: #ffffff; stroke-width: 3; }
+.sel .dot { fill: #ffffff; stroke-width: 4; }
 @media (max-width: 640px) {
   body { font-size: 17px; }
   table[border="0"], table[border="0"] tbody, table[border="0"] tr, table[border="0"] td { display: block; }

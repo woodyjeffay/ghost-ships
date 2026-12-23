@@ -145,7 +145,9 @@ Nothing was detected at this spot on {g["other_passes"]} other dates.</p>
 markers = []
 for n, g in enumerate(ghosts, 1):
     x, y = project(g["lat"], g["lon"], *B, MW, MH)
-    markers.append(f'<a href="#g-{g["id"]}" data-id="{g["id"]}"><rect x="{x - 5}" y="{y - 5}" width="10" height="10" fill="#ff0000" stroke="#000000" stroke-width="1.5"><title>Detection {n}</title></rect></a>')
+    # a generous invisible square around each marker, so it can be tapped on a phone
+    markers.append(f'<a href="#g-{g["id"]}" data-id="{g["id"]}"><rect class="hit" x="{x - 18}" y="{y - 18}" width="36" height="36" fill="#ffffff" fill-opacity="0"/>'
+                   f'<rect class="dot" x="{x - 7}" y="{y - 7}" width="14" height="14" fill="#ff0000" stroke="#000000" stroke-width="2"><title>Detection {n}</title></rect></a>')
 options = "".join(f'<option value="{g["id"]}">{n}. {g["time_utc"]} UTC, about {g["length_m"]} m, {"no candidate" if not g["candidates"] else "best candidate " + prob(g["candidates"][0]["prob"])}</option>'
                   for n, g in enumerate(ghosts, 1))
 
@@ -186,12 +188,12 @@ processed by ESA WorldCover consortium, CC BY 4.0.</small></p>'''
 
 index = f'''<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ghost ships: radar detections not matched to AIS, Danish waters</title>
+<title>Ghost ships: radar detections not matched to AIS, in and around Danish waters</title>
 <link rel="stylesheet" href="style.css"></head>
 <body>
 <h1>Ghost ships</h1>
 <p>Satellite radar sees ships whether or not they broadcast their position (AIS). This page lists large
-radar detections in Danish waters, 3 to 11 March 2026, that were <b>not matched to AIS</b>, and estimates which
+radar detections in and around Danish waters, 3 to 11 March 2026, that were <b>not matched to AIS</b>, and estimates which
 vessel each one might be: one whose AIS went quiet before the image and came back after it.</p>
 <p><b>These are estimates, not findings.</b> No vessel is named. Being not matched to AIS has ordinary causes:
 poor reception, equipment faults, or vessels that need not broadcast.
@@ -207,7 +209,7 @@ For {n_named} of them one candidate stands out. For the rest the likeliest answe
 <image href="img/map.png" width="{MW}" height="{MH}"/>
 {"".join(markers)}
 </svg>
-<p><small>Yellow: land. Blue: sea. Red squares: large radar detections not matched to AIS.</small></p>
+<p><small>Yellow: land. Blue: sea. Red squares: large radar detections not matched to AIS. White: the one shown below.</small></p>
 <hr>
 <h2>Detections</h2>
 {"".join(ghost_section(g, n) for n, g in enumerate(ghosts, 1)) if ghosts else "<p>No detection passed every filter.</p>"}
@@ -282,7 +284,7 @@ several hundred metres. The shift is predictable from the ship's speed and direc
 position to where the radar would have drawn it before matching.</p>
 <h2>3. Throw out what is not a ship</h2>
 <ul>
-<li>Anything detected at the same spot on other dates (wind turbines, platforms, bridges, buoys).</li>
+<li>Anything detected at the same spot on other dates (wind turbines, platforms, bridges, buoys), and anything within 1 km of one.</li>
 <li>Radar echoes ("ambiguities") that sit a known distance from a much brighter object.</li>
 <li>Blobs next to a broadcasting ship: its wake or glare.</li>
 <li>Small detections (under about {int(notes["min_len_cal"])} m). Small craft often need not broadcast.</li>
@@ -346,7 +348,7 @@ select { max-width: 100%; }
 .map { width: 100%; max-width: 640px; height: auto; border: 2px solid #000000; display: block; }
 .pic { border: 2px solid #000000; max-width: 100%; height: auto; display: block; }
 .ghost { border-top: 2px solid #000000; }
-.sel rect { fill: #ffffff; stroke-width: 3; }
+.sel .dot { fill: #ffffff; stroke-width: 4; }
 @media (max-width: 640px) {
   body { font-size: 17px; }
   table[border="0"], table[border="0"] tbody, table[border="0"] tr, table[border="0"] td { display: block; }
