@@ -1,0 +1,22 @@
+# raw and intermediate data: never commit
+data/
+cache/
+*.zip
+*.tif
+*.tiff
+*.SAFE/
+*.csv
+*.parquet
+# private: ship identities and working notes
+private/
+identities*.json
+BLOCKERS.md
+# env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env*
+.vercel/
+.DS_Store
+node_modules/
