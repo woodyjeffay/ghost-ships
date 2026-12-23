@@ -30,6 +30,7 @@ class Models:
     pdet_scale: float = 12.0
     fleet_lengths: list = field(default_factory=lambda: [60.0, 90.0, 120.0, 180.0, 230.0])
     gap_quantiles: list = field(default_factory=list)  # empirical gap lengths (s), for validation only
+    baseline_cutoff_m: float = 1000.0  # the stronger baseline says "none" beyond this distance (tuned)
     notes: dict = field(default_factory=dict)
 
     def save(self, path: Path = MODELS):
@@ -129,8 +130,15 @@ def score_ghosts(ghosts, gaps, tracks, static, sea, geom, models: Models, joint:
     return posteriors(ghosts, tables, models, joint, use_length)
 
 
-def baseline_ranking(candidates: pd.DataFrame) -> list[int]:
+def baseline_ranking(candidates: pd.DataFrame, cutoff_m: float | None = None) -> list[int]:
     """Nearest-feasible-ship baseline: order the physically feasible silent vessels by the
-    distance from the detection to their straight-line interpolated position."""
-    c = candidates[candidates["mmsi"] >= 0]
-    return [int(m) for m in c.sort_values("lin_dist")["mmsi"]]
+    distance from the detection to their straight-line interpolated position.
+
+    With cutoff_m, "none" (-1) is slotted into the ranking at that distance, so this
+    stronger baseline answers "none" when no feasible vessel is within the cutoff."""
+    c = candidates[candidates["mmsi"] >= 0].sort_values("lin_dist")
+    ranked = [int(m) for m in c["mmsi"]]
+    if cutoff_m is None:
+        return ranked
+    n_within = int((c["lin_dist"] <= cutoff_m).sum())
+    return ranked[:n_within] + [-1] + ranked[n_within:]

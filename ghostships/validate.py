@@ -111,6 +111,8 @@ def score_group(ghosts: pd.DataFrame, tables: list[pd.DataFrame], models: identi
         truth = -1 if g["absent"] else int(g["mmsi"])
         ranked = [int(m) for m in tab["mmsi"]]
         base = identify.baseline_ranking(tab)
+        basec = identify.baseline_ranking(tab, models.baseline_cutoff_m)
+        cand = tab[tab["mmsi"] >= 0]
         out.append({
             "scene": g["scene"], "det_id": int(g["det_id"]), "truth_absent": bool(g["absent"]),
             "gap_s": float(g["gap_s"]), "gap_bin": int(g["gap_bin"]), "ais_length": float(g["ais_length"]),
@@ -124,6 +126,11 @@ def score_group(ghosts: pd.DataFrame, tables: list[pd.DataFrame], models: identi
             # the baseline always names its nearest feasible ship; it says "none" only with no candidates
             "base_top1": (base[0] == truth) if base else (truth == -1),
             "base_top3": (truth in base[:3]) if base else (truth == -1),
+            # the stronger baseline says "none" when the nearest feasible ship is beyond a tuned distance
+            "basec_top1": basec[0] == truth, "basec_top3": truth in basec[:3],
+            "base_dist": float(cand["lin_dist"].min()) if len(cand) else float("nan"),
+            "base_dist_truth": float(cand.loc[cand["mmsi"] == truth, "lin_dist"].min()) if (cand["mmsi"] == truth).any() else float("nan"),
+            "base_nearest_is_truth": bool(base and base[0] == truth),
         })
     return out
 
@@ -151,18 +158,21 @@ def summarise(res: pd.DataFrame, bin_weights: np.ndarray | None = None) -> dict:
 
     present = res[~res["truth_absent"]]
     absent = res[res["truth_absent"]]
+    cols = ("model_top1", "model_top3", "base_top1", "base_top3", "basec_top1", "basec_top3")
     out = {
         "n_cases": int(len(res)), "n_present": int(len(present)), "n_absent": int(len(absent)),
-        "model_top1": weighted("model_top1"), "model_top3": weighted("model_top3"),
-        "base_top1": weighted("base_top1"), "base_top3": weighted("base_top3"),
-        "unweighted": {k: acc(res, k) for k in ("model_top1", "model_top3", "base_top1", "base_top3")},
-        "present_only": {k: weighted(k, present) for k in ("model_top1", "model_top3", "base_top1", "base_top3")},
-        "absent_only": {"model_says_none": weighted("model_top1", absent), "base_says_none": weighted("base_top1", absent)},
+        **{k: weighted(k) for k in cols},
+        "unweighted": {k: acc(res, k) for k in cols},
+        "present_only": {k: weighted(k, present) for k in cols},
+        "absent_only": {"model_says_none": weighted("model_top1", absent), "base_says_none": weighted("base_top1", absent),
+                        "basec_says_none": weighted("basec_top1", absent)},
         "by_gap": [],
     }
     for b, name in enumerate(GAP_BIN_NAMES):
         sub = res[res["gap_bin"] == b]
-        out["by_gap"].append({"bin": name, "n": int(len(sub)), **{k: acc(sub, k) for k in ("model_top1", "model_top3", "base_top1", "base_top3")}})
+        out["by_gap"].append({"bin": name, "n": int(len(sub)), **{k: acc(sub, k) for k in cols},
+                              "n_present": int((~sub["truth_absent"]).sum()),
+                              **{"present_" + k: acc(sub[~sub["truth_absent"]], k) for k in ("model_top1", "base_top1", "basec_top1")}})
     # calibration of the model's stated confidence in its top answer
     edges = [0.0, 0.5, 0.7, 0.85, 0.95, 1.0000001]
     cal, ece = [], 0.0

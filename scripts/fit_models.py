@@ -13,6 +13,7 @@
 Usage: uv run python scripts/fit_models.py
 """
 import json
+import pickle
 import sys
 import time
 from pathlib import Path
@@ -26,6 +27,7 @@ from ghostships.gapmodel import KernelParams
 from ghostships.routing import SeaGrid
 
 rng = np.random.default_rng(config.SEED_TUNE)
+rng_cases = np.random.default_rng(config.SEED_TUNE + 1)  # separate stream, so cached stages do not shift it
 cfg = json.loads(Path("scenes.json").read_text())
 cfg["tune"] = [s for s in cfg["tune"] if (pipeline.OUT / s / "matched.parquet").exists()]
 sea = SeaGrid.load()
@@ -169,16 +171,21 @@ print(f"p(detect as large): 50% at {models.pdet_mid:.0f} m, scale {models.pdet_s
 
 # 5. position floor and "none" density by hide-and-seek on tuning scenes -------------------
 models.kernel = KernelParams(**k_ais.to_dict())
-prepared = []
-for s in cfg["tune"]:
-    d, meta, geom = pipeline.load_scene(s)
-    d = pd.read_parquet(pipeline.OUT / s / "matched.parquet")
-    tr, st, _ = pipeline.load_tracks(meta["t_mid"])
-    ships = validate.eligible_ships(d, config.MIN_LEN_CAL, models)
-    groups = validate.plan_cases(ships, tr, meta["t_mid"], rng, models.gap_quantiles, config.GROUP_SIZE, config.ABSENT_FRAC)
-    for g in groups:
-        prepared.append(validate.prepare_group(g, d, tr, st, sea, geom))
-    print(f"  tuning scene {s}: {len(ships)} ships, {len(groups)} rounds, {round(time.time() - t00)} s", flush=True)
+PREP = Path("data/tune_prepared.pkl")
+if PREP.exists() and "--fresh" not in sys.argv:
+    prepared = pickle.loads(PREP.read_bytes())  # reuse (pass --fresh to redraw)
+else:
+    prepared = []
+    for s in cfg["tune"]:
+        d, meta, geom = pipeline.load_scene(s)
+        d = pd.read_parquet(pipeline.OUT / s / "matched.parquet")
+        tr, st, _ = pipeline.load_tracks(meta["t_mid"])
+        ships = validate.eligible_ships(d, config.MIN_LEN_CAL, models)
+        groups = validate.plan_cases(ships, tr, meta["t_mid"], rng_cases, models.gap_quantiles, config.GROUP_SIZE, config.ABSENT_FRAC)
+        for g in groups:
+            prepared.append(validate.prepare_group(g, d, tr, st, sea, geom))
+        print(f"  tuning scene {s}: {len(ships)} ships, {len(groups)} rounds, {round(time.time() - t00)} s", flush=True)
+    PREP.write_bytes(pickle.dumps(prepared))
 n_cases = sum(len(g) for g, _ in prepared)
 w_bins = np.array(bin_share) / np.sum(bin_share)
 
@@ -192,13 +199,22 @@ def objective(th):
     return -sum(w * lp[res["gap_bin"] == b].mean() for b, w in enumerate(w_bins) if (res["gap_bin"] == b).any())
 
 
-grid = [(c0, nd) for c0 in (60, 100, 150, 220, 320) for nd in 10.0 ** np.arange(-10.5, -6.9, 0.5)]
+grid = [(c0, nd) for c0 in (5, 10, 20, 40, 80, 160, 320) for nd in 10.0 ** np.arange(-11.0, -7.4, 0.5)]
 vals = [objective([np.log(c0), np.log(nd)]) for c0, nd in grid]
 c0, nd = grid[int(np.argmin(vals))]
-r = minimize(objective, [np.log(c0), np.log(nd)], method="Nelder-Mead", options={"maxiter": 60, "xatol": 0.05, "fatol": 1e-4})
+r = minimize(objective, [np.log(c0), np.log(nd)], method="Nelder-Mead", options={"maxiter": 120, "xatol": 0.03, "fatol": 1e-5})
 models.kernel.c0, models.kernel.null_density = float(np.exp(r.x[0])), float(np.exp(r.x[1]))
 res = pd.DataFrame([r_ for g, tabs in prepared for r_ in validate.score_group(g, tabs, models)])
+# the stronger baseline's "none" distance: the cutoff that maximises its own top-1 on these tuning cases
+wt = np.array([w_bins[b] / max((res["gap_bin"] == b).sum(), 1) for b in res["gap_bin"]])
+d_near = res["base_dist"].fillna(np.inf).to_numpy()
+absent, near_ok = res["truth_absent"].to_numpy(), res["base_nearest_is_truth"].to_numpy()
+cuts = np.exp(np.linspace(np.log(30), np.log(50_000), 120))
+score = [float((wt * np.where(d_near <= c, near_ok, absent)).sum()) for c in cuts]
+models.baseline_cutoff_m = float(cuts[int(np.argmax(score))])
+res = pd.DataFrame([r_ for g, tabs in prepared for r_ in validate.score_group(g, tabs, models)])
 summ = validate.summarise(res, w_bins)
+print(f"baseline 'none' cutoff = {models.baseline_cutoff_m:.0f} m (tuning top-1 {max(score) / wt.sum():.3f})")
 print(f"tuning cases {n_cases}: c0 = {models.kernel.c0:.0f} m, none density = {models.kernel.null_density:.2e} per m^2")
 print("tuning-set (in-sample) top-1 model", round(summ["model_top1"], 3), "baseline", round(summ["base_top1"], 3))
 models.notes = {
@@ -206,7 +222,7 @@ models.notes = {
     "kernel_ais_only": k_ais.to_dict(), "real_gap_count": int(len(real_gaps)), "gap_bin_share": bin_share,
     "length_fit_n": int(keep.sum()), "length_residual_sd_m": float(res_k.std()),
     "length_mae_m": float(np.abs(res_k).mean()), "tuning_cases": int(n_cases),
-    "tuning_in_sample": {k: summ[k] for k in ("model_top1", "model_top3", "base_top1", "base_top3")},
+    "tuning_in_sample": {k: summ[k] for k in ("model_top1", "model_top3", "base_top1", "base_top3", "basec_top1", "basec_top3")},
     "shared_mmsi_excluded": int(len(shared)), "min_len_cal": config.MIN_LEN_CAL,
 }
 models.save()

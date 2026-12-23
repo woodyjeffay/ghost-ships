@@ -164,3 +164,26 @@ def test_one_vessel_cannot_explain_two_detections():
 def test_no_candidates_means_none():
     post = assign.joint_posteriors([{}], [1.0])
     assert post[0] == {NONE: 1.0}
+
+
+def test_baseline_with_cutoff_slots_none_into_the_ranking():
+    import pandas as pd
+    from ghostships import identify
+
+    tab = pd.DataFrame({"mmsi": [11, 22, 33, -1], "lin_dist": [900.0, 200.0, 5000.0, float("nan")]})
+    assert identify.baseline_ranking(tab) == [22, 11, 33]
+    assert identify.baseline_ranking(tab, cutoff_m=1000.0) == [22, 11, -1, 33]
+    assert identify.baseline_ranking(tab, cutoff_m=100.0) == [-1, 22, 11, 33]
+    assert identify.baseline_ranking(tab.iloc[3:], cutoff_m=100.0) == [-1]
+
+
+def test_distance_to_fixed_ignores_self():
+    import pandas as pd
+    from ghostships import persistence
+
+    det = pd.DataFrame({"lat_adj": [55.0, 55.0, 55.009, 56.0], "lon_adj": [11.0, 11.0, 11.0, 11.0],
+                        "fixed": [True, False, True, False]})
+    d = persistence.distance_to_fixed(det)
+    assert d[1] == pytest.approx(0.0, abs=1.0)  # sits on a fixed object
+    assert d[0] == pytest.approx(1000.0, rel=0.02)  # a fixed object's nearest *other* fixed object
+    assert d[3] > 100_000
