@@ -19,6 +19,8 @@ from skimage.graph import MCP_Geometric
 from .landmask import LandMask
 
 CELL = 400.0
+COARSE = 4  # long detours are routed on a 1.6 km grid: much faster, and precise enough at that range
+LONG_M = 40_000.0
 PROJ = "+proj=tmerc +lat_0=0 +lon_0=12 +k=1 +ellps=WGS84 +units=m"
 # an 8-connected path is on average a few percent longer than the true curve
 OCTILE_FIX = 0.96
@@ -34,6 +36,7 @@ class SeaGrid:
     _fwd: Transformer = field(default=None, repr=False)
     _inv: Transformer = field(default=None, repr=False)
     _fields: dict = field(default_factory=dict, repr=False)
+    _coarse: "SeaGrid" = field(default=None, repr=False)
 
     def __post_init__(self):
         self._fwd = Transformer.from_crs("EPSG:4326", PROJ, always_xy=True)
@@ -86,7 +89,7 @@ class SeaGrid:
         mcp = MCP_Geometric(costs, fully_connected=True)
         cum, _ = mcp.find_costs([(sy - y_lo, sx - x_lo)])
         out = (reach_m, cum * self.cell * OCTILE_FIX, (y_lo, x_lo), mcp)
-        if len(self._fields) > 64:
+        if len(self._fields) > 256:
             self._fields.pop(next(iter(self._fields)))
         self._fields[key] = out
         return out
@@ -100,7 +103,16 @@ class SeaGrid:
             return np.inf
         if self.line_clear(x1, y1, x2, y2):
             return d
-        return max(self._lookup(x1, y1, x2, y2, max_m), d)
+        grid = self.coarse() if (d > LONG_M and self.cell < CELL * COARSE) else self
+        return max(grid._lookup(x1, y1, x2, y2, max_m), d)
+
+    def coarse(self) -> "SeaGrid":
+        """The same sea at 1.6 km: a coarse cell is water if any of its fine cells is."""
+        if self._coarse is None:
+            ny, nx = (self.water.shape[0] // COARSE) * COARSE, (self.water.shape[1] // COARSE) * COARSE
+            w = self.water[:ny, :nx].reshape(ny // COARSE, COARSE, nx // COARSE, COARSE).any(axis=(1, 3))
+            self._coarse = SeaGrid(w, self.x0, self.y0, self.cell * COARSE)
+        return self._coarse
 
     def _lookup(self, x1, y1, x2, y2, max_m):
         d = float(np.hypot(x2 - x1, y2 - y1))

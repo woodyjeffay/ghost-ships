@@ -97,6 +97,37 @@ def detect(intensity: np.ndarray, sea: np.ndarray, p: DetectParams = DetectParam
     return pd.DataFrame(out, columns=["row", "col", "length_raw", "width_raw", "angle", "peak", "pixels", "sum_ratio"])
 
 
+def measure_chip(chip: np.ndarray, pixel_m: float = 20.0, k: float = 20.0, search: int = 3):
+    """Length and width (m) of the object at the centre of an amplitude crop.
+
+    Take the pixels connected to the central peak that exceed k times the
+    crop's median intensity, weight them by log intensity (so one very bright
+    reflector does not dominate), and convert the second moments along the
+    principal axes to the length of a uniform bar: sqrt(12 * variance).
+    Of the simple estimators tried on AIS-matched ships this had the lowest
+    error; it is still rough and is calibrated against AIS lengths later.
+    Returns (length, width, n_pixels); NaNs if nothing exceeds the threshold.
+    """
+    inten = chip.astype(np.float64) ** 2
+    c = inten.shape[0] // 2
+    bg = np.median(inten[inten > 0]) if (inten > 0).any() else 0.0
+    if bg <= 0:
+        return np.nan, np.nan, 0
+    lab, _ = ndi.label(inten >= k * bg, structure=np.ones((3, 3)))
+    sub = inten[c - search: c + search + 1, c - search: c + search + 1]
+    pr, pc = np.unravel_index(sub.argmax(), sub.shape)
+    kk = lab[c - search + pr, c - search + pc]
+    if kk == 0:
+        return np.nan, np.nan, 0
+    rr, cc = np.nonzero(lab == kk)
+    w = np.log(inten[rr, cc] / (k * bg)) + 0.1
+    w /= w.sum()
+    y, x = (rr - (rr * w).sum()) * pixel_m, (cc - (cc * w).sum()) * pixel_m
+    cov = np.array([[(w * x * x).sum(), (w * x * y).sum()], [(w * x * y).sum(), (w * y * y).sum()]])
+    lo, hi = np.linalg.eigvalsh(cov)
+    return float(np.sqrt(12 * hi + pixel_m**2)), float(np.sqrt(12 * max(lo, 0) + pixel_m**2)), int(len(rr))
+
+
 def flag_azimuth_ambiguities(det: pd.DataFrame, prf_shift_px: tuple[float, float], col_tol: float = 8.0,
                              power_ratio: float = 30.0) -> np.ndarray:
     """Mark detections that sit one ambiguity distance along-track from a much brighter one.

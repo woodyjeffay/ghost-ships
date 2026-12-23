@@ -5,11 +5,11 @@ radar detection at time T and position P, we compute
 
   * hard feasibility: could it sail p0 -> P -> p1 over water in the time
     available, at a speed it has shown it can do?
-  * a position likelihood (per square metre): a mixture of
-      - "steady": it carried on at steady speed along the direct sea route,
-        so P should be near the time-proportional point of that route, with a
-        spread that grows with the length of the gap and the speed;
-      - "wandering": it did something else, anywhere it could physically reach.
+  * a position likelihood (per square metre): ships mostly carry on at steady
+    speed along the direct sea route, so P should be near the
+    time-proportional point of that route. The spread grows with speed and
+    with the length of the gap, and the tails are heavy, because some ships
+    stop, turn or call at a port while silent.
   * a length likelihood ratio from the radar length estimate.
 
 All parameters are fitted on tuning data only (see scripts/fit_models.py).
@@ -34,11 +34,10 @@ SPEED_SLACK_M = 600.0  # position noise allowance in the speed test
 
 @dataclass
 class KernelParams:
-    c0: float = 150.0  # m, floor of the steady spread (geolocation, centroid, shift error)
-    c1: float = 0.15  # spread per metre of (implied speed x bridge time)
-    c2: float = 0.05  # spread per metre of (end-speed x bridge time)
-    nu: float = 3.0  # tail weight of the steady component (2-D Student t)
-    eps: float = 0.05  # share of the wandering component
+    c0: float = 150.0  # m, floor of the spread (geolocation, blob centroid, shift error)
+    c1: float = 0.03  # spread = c1 x speed x bridge time x (gap in hours)^p
+    p: float = 0.9  # long silences are worse than proportionally: more time to change course
+    nu: float = 1.0  # tail weight (2-D Student t); about 1 means very heavy tails
     null_density: float = 1e-9  # unexplained detections per m^2 ("none of these")
 
     def to_dict(self):
@@ -100,12 +99,14 @@ def bridge_geometry(sea: SeaGrid, lat0, lon0, t0, lat1, lon1, t1, lat, lon, t):
 
 
 def steady_scale(p: KernelParams, tau0, tau1, d01, sog0_kn, sog1_kn):
-    """Spread (m) of the steady component."""
+    """Spread (m) of the vessel's position around the time-proportional point of its direct route."""
     tau0, tau1 = np.asarray(tau0, float), np.asarray(tau1, float)
-    h = tau0 * tau1 / (tau0 + tau1)  # "bridge time": small near either end of the gap
-    v_impl = np.asarray(d01, float) / (tau0 + tau1)
-    v_ends = np.nanmean(np.vstack([np.nan_to_num(sog0_kn, nan=0.0), np.nan_to_num(sog1_kn, nan=0.0)]), axis=0) * geo.KNOT
-    return np.sqrt(p.c0**2 + (p.c1 * v_impl * h) ** 2 + (p.c2 * v_ends * h) ** 2)
+    gap = tau0 + tau1
+    h = tau0 * tau1 / gap  # "bridge time": small near either end of the gap
+    v_impl = np.asarray(d01, float) / gap
+    v_ends = (np.nan_to_num(np.asarray(sog0_kn, float)) + np.nan_to_num(np.asarray(sog1_kn, float))) / 2 * geo.KNOT
+    v_ref = np.maximum(v_impl, v_ends)
+    return np.sqrt(p.c0**2 + (p.c1 * v_ref * h * (gap / 3600.0) ** p.p) ** 2)
 
 
 def t2_density(r, s, nu):
@@ -113,18 +114,10 @@ def t2_density(r, s, nu):
     return (1.0 / (2 * np.pi * s**2)) * (1 + (r / s) ** 2 / nu) ** (-(nu + 2) / 2)
 
 
-def reach_area(vmax_ms, tau0, tau1):
-    """Rough area (m^2) a vessel could be in: a disc limited by the nearer end of the gap."""
-    r = np.maximum(np.asarray(vmax_ms) * np.minimum(tau0, tau1), 500.0)
-    return np.pi * r**2
-
-
-def position_density(p: KernelParams, dev, tau0, tau1, d01, sog0_kn, sog1_kn, vmax_ms):
+def position_density(p: KernelParams, dev, tau0, tau1, d01, sog0_kn, sog1_kn):
     """Likelihood (per m^2) of the detection position for one silent vessel."""
     s = steady_scale(p, tau0, tau1, d01, sog0_kn, sog1_kn)
-    steady = t2_density(np.asarray(dev, float), s, p.nu)
-    wander = 1.0 / reach_area(vmax_ms, tau0, tau1)
-    return (1 - p.eps) * steady + p.eps * wander
+    return t2_density(np.asarray(dev, float), s, p.nu)
 
 
 def feasible(d0, d1, tau0, tau1, vmax_ms, slack=SPEED_SLACK_M):

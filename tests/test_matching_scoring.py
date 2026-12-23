@@ -115,11 +115,11 @@ def test_feasibility_uses_both_legs():
 
 def test_position_density_prefers_small_deviation_and_short_gaps():
     p = gapmodel.KernelParams()
-    kw = dict(d01=36_000.0, sog0_kn=10.0, sog1_kn=10.0, vmax_ms=10.0)
+    kw = dict(d01=36_000.0, sog0_kn=10.0, sog1_kn=10.0)
     near = gapmodel.position_density(p, 200.0, 1800.0, 5400.0, **kw)
     far = gapmodel.position_density(p, 5_000.0, 1800.0, 5400.0, **kw)
     assert near > far > 0
-    long_gap = gapmodel.position_density(p, 200.0, 6 * 3600.0, 6 * 3600.0, d01=200_000.0, sog0_kn=10.0, sog1_kn=10.0, vmax_ms=10.0)
+    long_gap = gapmodel.position_density(p, 200.0, 6 * 3600.0, 6 * 3600.0, d01=200_000.0, sog0_kn=10.0, sog1_kn=10.0)
     assert near > long_gap
 
 
@@ -127,6 +127,16 @@ def test_t2_density_integrates_to_one():
     r = np.linspace(0, 2e6, 2_000_001)
     dens = gapmodel.t2_density(r, 300.0, 3.0)
     assert np.trapezoid(dens * 2 * np.pi * r, r) == pytest.approx(1.0, abs=2e-3)
+
+
+def test_spread_grows_faster_than_gap_length():
+    p = gapmodel.KernelParams(c0=0.0, c1=0.03, p=0.9)
+    one = gapmodel.steady_scale(p, 1800.0, 1800.0, 18_000.0, 10.0, 10.0)  # 1 h gap, middle
+    four = gapmodel.steady_scale(p, 7200.0, 7200.0, 72_000.0, 10.0, 10.0)  # 4 h gap, middle
+    assert four / one == pytest.approx(4 * 4**0.9, rel=1e-6)
+    # a vessel that did not move and reports zero speed keeps only the floor
+    still = gapmodel.steady_scale(gapmodel.KernelParams(c0=150.0), 7200.0, 7200.0, 0.0, 0.0, 0.0)
+    assert still == pytest.approx(150.0)
 
 
 # --- joint probabilities ----------------------------------------------------
