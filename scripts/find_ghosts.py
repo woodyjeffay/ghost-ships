@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ghostships import config, coverage, geo, identify, pipeline
+from ghostships import config, coverage, geo, identify, persistence, pipeline
 from ghostships.routing import SeaGrid
 
 cfg = json.loads(Path("scenes.json").read_text())
@@ -23,6 +23,7 @@ models = identify.Models.load()
 cov = coverage.Coverage.load()
 allv = pd.read_parquet("data/all_detections.parquet")
 allv["len_cal"] = models.length_cal(allv["len_vv"])
+allv["d_fixed"] = persistence.distance_to_fixed(allv)
 
 aton = pd.concat([pd.read_parquet(f) for f in sorted(Path("data/ais").glob("aton-*.parquet"))]).drop_duplicates("MMSI")
 aton = aton[aton["Latitude"].between(50, 62)]
@@ -38,6 +39,13 @@ def clip_route(pts, lat, lon, end_lat, end_lon, radius_m=12_000, keep_off_m=2_00
     """Shorten and round a route so it shows direction of travel near the detection
     without publishing the vessel's last or next AIS position."""
     pts = np.asarray(pts, float)
+    # a clear straight leg comes back as just its two ends: fill it in every 400 m or so
+    seg = geo.haversine_m(pts[:-1, 0], pts[:-1, 1], pts[1:, 0], pts[1:, 1]) if len(pts) > 1 else np.array([])
+    dense = [pts[:1]]
+    for a, b, m in zip(pts[:-1], pts[1:], seg):
+        n = max(int(np.ceil(m / 400.0)), 1)
+        dense.append(a + (b - a) * (np.arange(1, n + 1) / n)[:, None])
+    pts = np.vstack(dense)
     d_det = geo.haversine_m(lat, lon, pts[:, 0], pts[:, 1])
     d_end = geo.haversine_m(end_lat, end_lon, pts[:, 0], pts[:, 1])
     keep = (d_det <= radius_m) & (d_end >= keep_off_m)
@@ -65,6 +73,8 @@ for sid in cfg["tune"] + cfg["test"]:
     steps["not_seen_on_other_dates"] = int(len(un))
     un = un[un["n_cover"] >= config.MIN_OTHER_PASSES]
     steps["enough_other_passes"] = int(len(un))
+    un = un[un["d_fixed"] > config.MIN_DIST_TO_FIXED_M]
+    steps["not_beside_fixed_object"] = int(len(un))
     un = un[~un["ambiguity"] & (un["peak_vh"] >= 8)]
     steps["not_radar_artefact"] = int(len(un))
     un = un[un["near_ais_m"] > config.MIN_DIST_TO_AIS_M]

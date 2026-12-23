@@ -31,8 +31,25 @@ def _t(s: str) -> float:
     return datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp()
 
 
+_token: tuple[float, str] | None = None
+
+
 def sas_token() -> str:
-    return requests.get(TOKEN, timeout=60).json()["token"]
+    """Anonymous read token for the Sentinel-1 container. Cached for 20 minutes; the
+    endpoint is rate-limited and now and then answers without a token."""
+    import time
+
+    global _token
+    if _token and time.time() - _token[0] < 1200:
+        return _token[1]
+    for attempt in range(6):
+        try:
+            tok = requests.get(TOKEN, timeout=60).json()["token"]
+            _token = (time.time(), tok)
+            return tok
+        except (KeyError, ValueError, requests.RequestException):
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError("could not get a Planetary Computer SAS token")
 
 
 def search(bbox, start: str, end: str) -> list[dict]:

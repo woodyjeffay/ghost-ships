@@ -12,6 +12,8 @@ MIN_COVERAGE = 0.9
 MIN_COVERAGE_HOURS = 10.0
 # A real unmatched detection needs this many other-date passes over the same spot, all empty.
 MIN_OTHER_PASSES = 2
+# ... and at least this far from anything that is seen at the same spot across dates
+MIN_DIST_TO_FIXED_M = 1000.0
 
 SEED_TUNE = 20260303
 SEED_TEST = 20260311

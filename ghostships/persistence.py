@@ -53,3 +53,23 @@ def is_fixed(n_cover, n_hits) -> np.ndarray:
     """Seen at the same spot on two other dates, or on at least half of the other passes."""
     n_cover, n_hits = np.asarray(n_cover), np.asarray(n_hits)
     return (n_hits >= 2) | ((n_cover > 0) & (n_hits / np.maximum(n_cover, 1) >= 0.5))
+
+
+def distance_to_fixed(det: pd.DataFrame) -> np.ndarray:
+    """Distance (m) from each detection to the nearest *other* detection flagged as fixed.
+
+    Bridges, harbour walls and wind farms throw detections whose centre moves a
+    little from pass to pass, and bright structures have sidelobes. Those slip
+    past the same-spot test but sit right next to something that does not.
+    det needs columns lat_adj, lon_adj, fixed.
+    """
+    from pyproj import Transformer
+
+    fwd = Transformer.from_crs("EPSG:4326", PROJ, always_xy=True)
+    x, y = fwd.transform(det["lon_adj"].to_numpy(), det["lat_adj"].to_numpy())
+    xy = np.column_stack([x, y])
+    fixed = det["fixed"].to_numpy(bool)
+    if fixed.sum() < 2:
+        return np.full(len(det), np.inf)
+    d, _ = cKDTree(xy[fixed]).query(xy, k=2)
+    return np.where(fixed, d[:, 1], d[:, 0])  # a fixed detection is at distance 0 from itself

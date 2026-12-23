@@ -35,21 +35,24 @@ def _components(weights: list[dict]) -> list[list[int]]:
     return list(groups.values())
 
 
-def joint_posteriors(weights: list[dict], null_weights: list[float], max_per_ghost: int = 8) -> list[dict]:
+def joint_posteriors(weights: list[dict], null_weights: list[float], max_per_ghost: int = 6,
+                     rel_floor: float = 1e-3) -> list[dict]:
     """Marginal probabilities under the one-vessel-one-detection constraint.
 
     weights[g] maps candidate id -> non-negative weight for detection g.
     null_weights[g] is the weight of "none of these" for detection g.
     Returns one dict per detection mapping candidate id (and NONE) to probability.
 
-    To keep enumeration small, each detection keeps its max_per_ghost heaviest
-    candidates; the dropped ones are given their independent (unconstrained)
-    share afterwards, which is negligible by construction.
+    To keep enumeration small, each detection keeps at most max_per_ghost of
+    its heaviest candidates, and only those worth at least rel_floor of that
+    detection's total weight. The dropped ones are given their independent
+    (unconstrained) share afterwards, which is small by construction.
     """
     trimmed = []
-    for w in weights:
+    for w, w0 in zip(weights, null_weights):
+        floor = rel_floor * (sum(w.values()) + w0)
         top = sorted(w.items(), key=lambda kv: -kv[1])[:max_per_ghost]
-        trimmed.append({k: v for k, v in top if v > 0})
+        trimmed.append({k: v for k, v in top if v > 0 and v >= floor})
     out: list[dict] = [dict() for _ in weights]
     for comp in _components(trimmed):
         opts = [[(NONE, null_weights[g])] + list(trimmed[g].items()) for g in comp]
