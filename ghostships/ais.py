@@ -61,8 +61,9 @@ def clean(df: pd.DataFrame, max_speed_kn: float = MAX_SPEED_KN) -> tuple[pd.Data
 
     Input must be sorted by (mmsi, ts). A fix is dropped when reaching it from
     the previous fix AND leaving it for the next both need more than
-    max_speed_kn. If a vessel still shows many impossible legs afterwards, two
-    transmitters are probably using the same MMSI and we cannot trust its track.
+    max_speed_kn. If a vessel shows many impossible legs (10 or more, and over
+    2% of its legs), two transmitters are probably using the same MMSI; its
+    track cannot be trusted and callers should leave it out.
     """
     vmax = max_speed_kn * geo.KNOT
 
@@ -73,6 +74,10 @@ def clean(df: pd.DataFrame, max_speed_kn: float = MAX_SPEED_KN) -> tuple[pd.Data
         # allow 100 m of position noise so near-simultaneous fixes are not flagged
         return np.where(same, np.maximum(dist - 100, 0) / dt, 0.0)
 
+    # shared MMSI: judged before removing spikes, which would otherwise eat the evidence
+    sp = leg_speed(df)
+    bad = pd.Series(np.concatenate([[False], sp > vmax])).groupby(df["mmsi"].to_numpy()).agg(["sum", "size"])
+    shared = set(int(m) for m in bad.index[(bad["sum"] >= 10) & (bad["sum"] / bad["size"] > 0.02)])
     for _ in range(2):
         sp = leg_speed(df)
         bad_in = np.concatenate([[False], sp > vmax])
@@ -80,12 +85,10 @@ def clean(df: pd.DataFrame, max_speed_kn: float = MAX_SPEED_KN) -> tuple[pd.Data
         first = np.concatenate([[True], df["mmsi"].to_numpy()[1:] != df["mmsi"].to_numpy()[:-1]])
         last = np.concatenate([first[1:], [True]])
         drop = (bad_in & bad_out) | (bad_in & last) | (bad_out & first)
+        drop &= ~df["mmsi"].isin(shared).to_numpy()
         if not drop.any():
             break
         df = df[~drop].reset_index(drop=True)
-    sp = leg_speed(df)
-    bad = pd.Series(np.concatenate([[False], sp > vmax]), index=df.index).groupby(df["mmsi"]).agg(["sum", "size"])
-    shared = set(bad.index[(bad["sum"] >= 5) & (bad["sum"] / bad["size"] > 0.002)])
     return df, shared
 
 

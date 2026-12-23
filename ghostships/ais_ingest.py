@@ -73,7 +73,8 @@ def clean_positions(df: pd.DataFrame) -> pd.DataFrame:
         & df["MMSI"].between(200_000_000, 799_999_999)
     ]
     ts = pd.to_datetime(df["# Timestamp"], format="%d/%m/%Y %H:%M:%S")
-    t = (ts.astype("int64") // 10**9).to_numpy()
+    # pandas picks the datetime unit itself; pin it to seconds before taking integers
+    t = ts.astype("datetime64[s]").astype("int64").to_numpy()
     out = pd.DataFrame(
         {
             "ts": t,
