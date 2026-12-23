@@ -20,6 +20,7 @@ SITE = Path("site")
 (SITE / "img").mkdir(parents=True, exist_ok=True)
 data = json.loads(Path("data/ghosts_public.json").read_text())
 ghosts, funnel = data["ghosts"], data["funnel"]
+ghosts.sort(key=lambda g: (-(g["candidates"][0]["prob"] if g["candidates"] else 0), g["time_utc"]))
 val = json.loads(Path("results/validation.json").read_text())
 models = json.loads(Path("models.json").read_text())
 scenes = json.loads(Path("scenes.json").read_text())
@@ -49,7 +50,14 @@ def project(lat, lon, lat0, lat1, lon0, lon1, w, h):
 
 
 def pct(x):
-    return "n/a" if x is None or x != x else f"{100 * x:.0f}%"
+    if x is None or x != x:
+        return "n/a"
+    return f"{100 * x:.1f}%" if 0.995 <= x < 1 else f"{100 * x:.0f}%"
+
+
+def prob(x):
+    """Probabilities for real detections: never round to a flat 0% or 100%."""
+    return "over 99%" if x > 0.99 else "under 1%" if x < 0.01 else f"{100 * x:.0f}%"
 
 
 def esc(s):
@@ -93,8 +101,6 @@ def local_svg(g):
         x, y = project(g["lat"], g["lon"], *b, w, h)
         for leg, dash in ((c["route_in"], ""), (c["route_out"], ' stroke-dasharray="5,4"')):
             pts = [project(la, lo, *b, w, h) for la, lo in leg]
-            # join the leg to the detection itself
-            pts = (pts + [(x, y)]) if leg is c["route_in"] else ([(x, y)] + pts)
             if len(pts) >= 2:
                 parts.append(f'<polyline points="{" ".join(f"{px},{py}" for px, py in pts)}" fill="none" stroke="{col}" stroke-width="2"{dash}/>')
     x, y = project(g["lat"], g["lon"], *b, w, h)
@@ -109,12 +115,14 @@ def ghost_section(g, n):
         length = "length not reported" if c["length_m"] is None else f"about {c['length_m']} m"
         rows.append(
             f'<tr><td><font color="{COLOURS[c["label"]]}"><b>Candidate {c["label"]}</b></font></td><td>{esc(c["type"])}</td>'
-            f'<td>{length}</td><td align="right"><b>{pct(c["prob"])}</b></td>'
+            f'<td>{length}</td><td align="right"><b>{prob(c["prob"])}</b></td>'
             f'<td>AIS silent about {c["silent_h"]} h; would need about {c["speed_kn"]} kn on average</td></tr>')
     rows.append(f'<tr><td><b>None of these</b></td><td colspan="2">a vessel never seen in this AIS data, or not a ship</td>'
-                f'<td align="right"><b>{pct(g["p_none"])}</b></td><td>&nbsp;</td></tr>')
+                f'<td align="right"><b>{prob(g["p_none"])}</b></td><td>&nbsp;</td></tr>')
     cand_note = ("No AIS-silent vessel could physically have reached this spot." if not g["candidates"] else
-                 f"{g['n_feasible']} AIS-silent vessel(s) could physically have been here; those at 1% or more are listed.")
+                 f"{g['n_feasible']} AIS-silent vessels could physically have been here; those at 1% or more are listed.")
+    if any(c["type"] == "military" for c in g["candidates"]):
+        cand_note += " Military vessels may lawfully sail without AIS."
     return f'''
 <div class="ghost" id="g-{g["id"]}">
 <h3>Detection {n} of {len(ghosts)}: {g["time_utc"]} UTC</h3>
@@ -138,30 +146,36 @@ markers = []
 for n, g in enumerate(ghosts, 1):
     x, y = project(g["lat"], g["lon"], *B, MW, MH)
     markers.append(f'<a href="#g-{g["id"]}" data-id="{g["id"]}"><rect x="{x - 5}" y="{y - 5}" width="10" height="10" fill="#ff0000" stroke="#000000" stroke-width="1.5"><title>Detection {n}</title></rect></a>')
-options = "".join(f'<option value="{g["id"]}">{n}. {g["time_utc"]} UTC, about {g["length_m"]} m, {"no candidate" if not g["candidates"] else "best candidate " + pct(g["candidates"][0]["prob"])}</option>'
+options = "".join(f'<option value="{g["id"]}">{n}. {g["time_utc"]} UTC, about {g["length_m"]} m, {"no candidate" if not g["candidates"] else "best candidate " + prob(g["candidates"][0]["prob"])}</option>'
                   for n, g in enumerate(ghosts, 1))
 
 # --- accuracy tables -----------------------------------------------------------------
-beats = val["ci95"]["top1_difference"][0] > 0
-if beats:
-    verdict = (f'The method beats the baseline: {pct(val["model_top1"])} against {pct(val["base_top1"])} top-1 '
-               f'(difference {100 * val["top1_difference"]:.0f} points, 95% interval {100 * val["ci95"]["top1_difference"][0]:.0f} to {100 * val["ci95"]["top1_difference"][1]:.0f}).')
-elif val["ci95"]["top1_difference"][1] < 0:
-    verdict = f'<b>The method does not beat the baseline.</b> It scores {pct(val["model_top1"])} top-1 against {pct(val["base_top1"])} for the baseline.'
+ci_s = val["ci95"]["top1_difference_vs_cutoff_baseline"]
+d_s = val["top1_difference_vs_cutoff_baseline"]
+cut_km = val["baseline_cutoff_m"] / 1000
+if ci_s[0] > 0:
+    verdict = (f'The method beats both baselines, but the second one only narrowly: {pct(val["model_top1"])} against '
+               f'{pct(val["basec_top1"])} top-1, a difference of {100 * d_s:.0f} points (95% interval {100 * ci_s[0]:.0f} to {100 * ci_s[1]:.0f}).')
+elif ci_s[1] < 0:
+    verdict = (f'<b>The method does not beat the stronger baseline.</b> It scores {pct(val["model_top1"])} top-1 against '
+               f'{pct(val["basec_top1"])}.')
 else:
-    verdict = (f'<b>The method is not clearly better than the baseline.</b> It scores {pct(val["model_top1"])} top-1 against {pct(val["base_top1"])}; '
-               f'the 95% interval for the difference ({100 * val["ci95"]["top1_difference"][0]:.0f} to {100 * val["ci95"]["top1_difference"][1]:.0f} points) includes zero.')
-by_gap = "".join(f'<tr><td>{b["bin"]}</td><td align="right">{b["n"]}</td><td align="right">{pct(b["model_top1"])}</td><td align="right">{pct(b["model_top3"])}</td>'
-                 f'<td align="right">{pct(b["base_top1"])}</td><td align="right">{pct(b["base_top3"])}</td></tr>' for b in val["by_gap"])
+    verdict = (f'<b>The method is not clearly better than the stronger baseline.</b> It scores {pct(val["model_top1"])} top-1 against '
+               f'{pct(val["basec_top1"])}; the 95% interval for the difference ({100 * ci_s[0]:.0f} to {100 * ci_s[1]:.0f} points) includes zero.')
+by_gap = "".join(f'<tr><td>{b["bin"]}</td><td align="right">{b["n"]}</td><td align="right"><b>{pct(b["model_top1"])}</b></td>'
+                 f'<td align="right">{pct(b["base_top1"])}</td><td align="right">{pct(b["basec_top1"])}</td>'
+                 f'<td align="right">{pct(b["model_top3"])}</td></tr>' for b in val["by_gap"])
 calib = "".join(f'<tr><td>{c["range"]}</td><td align="right">{c["n"]}</td><td align="right">{pct(c["stated"])}</td><td align="right">{pct(c["correct"])}</td></tr>' for c in val["calibration"])
 po, ao = val["present_only"], val["absent_only"]
 ab = val["ablations"]
-tot = {k: sum(f[k] for f in funnel) for k in funnel[0]} if funnel else {}
+tot = {k: sum(f[k] for f in funnel) for k in funnel[0] if k != "scene"} if funnel else {}
 n_scenes = len(funnel)
+n_named = sum(1 for g in ghosts if g["candidates"] and g["candidates"][0]["prob"] >= 0.5)
 funnel_rows = "".join(f"<tr><td>{label}</td><td align=\"right\">{tot.get(key, 0)}</td></tr>" for label, key in (
     ("Radar detections at sea", "detections"), ("Matched to a broadcasting vessel", "matched_to_ais"), ("Unmatched", "unmatched"),
     ("... and large (60 m or more)", "large"), ("... and not seen at the same spot on other dates", "not_seen_on_other_dates"),
-    ("... and at least two other passes to check that", "enough_other_passes"), ("... and not a radar artefact", "not_radar_artefact"),
+    ("... and at least two other passes to check that", "enough_other_passes"),
+    ("... and not within 1 km of a fixed object (bridge, wind farm, harbour)", "not_beside_fixed_object"), ("... and not a radar artefact", "not_radar_artefact"),
     ("... and clear of any broadcasting ship", "clear_of_ais_ships"), ("... and where AIS reception is good", "good_ais_coverage"),
     ("... and not a charted aid to navigation: shown here", "final")))
 
@@ -184,10 +198,11 @@ poor reception, equipment faults, or vessels that need not broadcast.
 <a href="method.html">How it works</a> | <a href="{REPO}">Source code</a></p>
 <hr>
 <h2 id="map">Map</h2>
-<p>{len(ghosts)} detection(s) from {n_scenes} radar scenes. Click a red square, or choose from the list.</p>
+<p>{len(ghosts)} detections from {n_scenes} radar scenes. Click a red square, or choose from the list.
+For {n_named} of them one candidate stands out. For the rest the likeliest answer is "none of these".</p>
 <form><select id="pick" aria-label="Choose a detection">{options}</select>
-<input type="button" id="prev" value="&lt; Previous"> <input type="button" id="next" value="Next &gt;">
-<label><input type="checkbox" id="all"> show all</label></form>
+<input type="button" id="prev" value="&lt; Previous"> <input type="button" id="next" value="Next &gt;"><br>
+<label><input type="checkbox" id="all"> show all {len(ghosts)} at once</label></form>
 <svg viewBox="0 0 {MW} {MH}" class="map" role="img" aria-label="Map of detections">
 <image href="img/map.png" width="{MW}" height="{MH}"/>
 {"".join(markers)}
@@ -203,26 +218,32 @@ poor reception, equipment faults, or vessels that need not broadcast.
 <h2 id="accuracy">Does the naming work?</h2>
 <p>Test: take ships that <i>were</i> broadcasting and were matched to a radar detection, delete their AIS around the
 image time, and see whether the method names them. In a quarter of cases the ship was removed from AIS entirely, so the
-right answer is "none of these". {val["n_cases"]} test cases from {len(val["test_scenes"])} scenes (7 to 11 March) that
-were not used to tune anything. Baseline: pick the nearest AIS-silent vessel that could have got there.</p>
+right answer is "none of these". {val["n_cases"]} test cases from {len(val["test_scenes"])} radar scenes (7 to 11 March).
+Nothing was tuned on those scenes.</p>
+<p>Two baselines. <b>Nearest</b>: pick the nearest AIS-silent vessel that could have got there. It can never answer "none".
+<b>Nearest with cut-off</b>: the same, but answer "none" if that vessel is more than {cut_km:.0f} km away
+(cut-off tuned on the tuning scenes).</p>
 <p>{verdict}</p>
 <table border="1" cellpadding="4" cellspacing="0">
-<tr><th>&nbsp;</th><th>This method</th><th>Nearest-feasible baseline</th></tr>
-<tr><td>Right answer ranked first (top-1)</td><td align="right"><b>{pct(val["model_top1"])}</b></td><td align="right"><b>{pct(val["base_top1"])}</b></td></tr>
-<tr><td>Right answer in first three (top-3)</td><td align="right">{pct(val["model_top3"])}</td><td align="right">{pct(val["base_top3"])}</td></tr>
-<tr><td>Top-1 when the ship is among the candidates ({val["n_present"]} cases)</td><td align="right">{pct(po["model_top1"])}</td><td align="right">{pct(po["base_top1"])}</td></tr>
-<tr><td>Says "none" when the ship is absent ({val["n_absent"]} cases)</td><td align="right">{pct(ao["model_says_none"])}</td><td align="right">{pct(ao["base_says_none"])}</td></tr>
+<tr><th>&nbsp;</th><th>This method</th><th>Nearest</th><th>Nearest with cut-off</th></tr>
+<tr><td>Right answer ranked first (top-1)</td><td align="right"><b>{pct(val["model_top1"])}</b></td><td align="right"><b>{pct(val["base_top1"])}</b></td><td align="right"><b>{pct(val["basec_top1"])}</b></td></tr>
+<tr><td>Right answer in first three (top-3)</td><td align="right">{pct(val["model_top3"])}</td><td align="right">{pct(val["base_top3"])}</td><td align="right">{pct(val["basec_top3"])}</td></tr>
+<tr><td>Top-1 when the ship is among the candidates ({val["n_present"]} cases)</td><td align="right">{pct(po["model_top1"])}</td><td align="right">{pct(po["base_top1"])}</td><td align="right">{pct(po["basec_top1"])}</td></tr>
+<tr><td>Says "none" when the ship is absent ({val["n_absent"]} cases)</td><td align="right">{pct(ao["model_says_none"])}</td><td align="right">{pct(ao["base_says_none"])}</td><td align="right">{pct(ao["basec_says_none"])}</td></tr>
 </table>
-<p><small>Figures are weighted to how often each gap length really occurs. 95% interval for this method's top-1:
-{pct(val["ci95"]["model_top1"][0])} to {pct(val["ci95"]["model_top1"][1])}.</small></p>
+<p><small>Figures are weighted to how often each gap length really occurs (most real gaps are short). 95% interval for this
+method's top-1: {pct(val["ci95"]["model_top1"][0])} to {pct(val["ci95"]["model_top1"][1])}.</small></p>
+<p>Plainly: most of this test is easy. When a ship is silent for under an hour and sails on normally, the nearest
+feasible vessel is nearly always the right one. The method earns its keep on long silences and on knowing when to
+answer "none".</p>
 <h3>By length of AIS gap</h3>
 <table border="1" cellpadding="4" cellspacing="0">
-<tr><th>Gap</th><th>Cases</th><th>Top-1</th><th>Top-3</th><th>Baseline top-1</th><th>Baseline top-3</th></tr>{by_gap}</table>
+<tr><th>Gap</th><th>Cases</th><th>Top-1</th><th>Nearest top-1</th><th>Nearest with cut-off top-1</th><th>Top-3</th></tr>{by_gap}</table>
 <h3>Are the probabilities honest?</h3>
 <p>When the method says it is X% sure of its first answer, how often is it right?</p>
 <table border="1" cellpadding="4" cellspacing="0">
 <tr><th>Stated confidence</th><th>Cases</th><th>Average stated</th><th>Actually right</th></tr>{calib}</table>
-<p><small>Average gap between stated and actual: {100 * val["ece"]:.0f} points.</small></p>
+<p><small>Average gap between stated and actual: {100 * val["ece"]:.1f} points.</small></p>
 <h3>What each part adds</h3>
 <table border="1" cellpadding="4" cellspacing="0">
 <tr><th>Variant</th><th>Top-1</th><th>Top-3</th></tr>
@@ -231,6 +252,8 @@ were not used to tune anything. Baseline: pick the nearest AIS-silent vessel tha
 <tr><td>Without joint assignment</td><td align="right">{pct(ab["no_joint_assignment"]["model_top1"])}</td><td align="right">{pct(ab["no_joint_assignment"]["model_top3"])}</td></tr>
 <tr><td>Without the moving-ship shift correction</td><td align="right">{pct(ab["no_azimuth_shift_correction"]["model_top1"])}</td><td align="right">{pct(ab["no_azimuth_shift_correction"]["model_top3"])}</td></tr>
 </table>
+<p><small>No single part matters much in this test. The shift correction matters earlier, when matching radar to AIS:
+on the first scene it cut the typical along-track error for moving ships from about 100 m to about 25 m.</small></p>
 <hr>
 {ATTR}
 <p><small>Similar work: <a href="http://www.openoceanwatch.com/">OpenOceanWatch</a> flags detections without AIS in Danish waters.

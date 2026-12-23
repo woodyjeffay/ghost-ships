@@ -1,0 +1,23 @@
+body { font-family: "Times New Roman", Times, serif; font-size: 18px; background: #ffffcc; color: #000000;
+  max-width: 760px; margin: 8px auto; padding: 0 8px; }
+h1 { color: #cc0000; }
+h2 { color: #000099; }
+h3 { color: #006600; }
+a { color: #0000ee; text-decoration: underline; }
+a:visited { color: #551a8b; }
+hr { border: 0; border-top: 2px solid #000000; }
+table { border-collapse: collapse; background: #ffffff; }
+table[border="1"] td, table[border="1"] th { border: 1px solid #000000; }
+table[border="0"] { background: transparent; }
+th { background: #00ffff; }
+select, input { font-family: "Times New Roman", Times, serif; font-size: 16px; }
+select { max-width: 100%; }
+.map { width: 100%; max-width: 640px; height: auto; border: 2px solid #000000; display: block; }
+.pic { border: 2px solid #000000; max-width: 100%; height: auto; display: block; }
+.ghost { border-top: 2px solid #000000; }
+.sel rect { fill: #ffffff; stroke-width: 3; }
+@media (max-width: 640px) {
+  body { font-size: 17px; }
+  table[border="0"], table[border="0"] tbody, table[border="0"] tr, table[border="0"] td { display: block; }
+  table[border="1"] { font-size: 15px; }
+}

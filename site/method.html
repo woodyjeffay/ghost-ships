@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ghost ships: method</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<h1>How it works</h1>
+<p><a href="index.html">Back to the map</a> | <a href="https://github.com/woodyjeffay/ghost-ships">Source code</a></p>
+<hr>
+<h2>1. Find ships in the radar image</h2>
+<p>Sentinel-1 is a European radar satellite. Ships are metal and show up as bright dots on a dark sea.
+The program looks for pixels much brighter than the sea around them, groups them into blobs, and measures each blob.
+Land is masked out, with a 300 m margin.</p>
+<h2>2. Match them to AIS</h2>
+<p>AIS is the radio signal ships use to report their position. For every vessel broadcasting at the time, the program
+works out where it was at the exact second the radar passed, and pairs detections with vessels one-to-one.</p>
+<p>One trap: a moving ship appears in the wrong place in a radar image, shifted along the satellite's path, often by
+several hundred metres. The shift is predictable from the ship's speed and direction, so the program moves each AIS
+position to where the radar would have drawn it before matching.</p>
+<h2>3. Throw out what is not a ship</h2>
+<ul>
+<li>Anything detected at the same spot on other dates (wind turbines, platforms, bridges, buoys).</li>
+<li>Radar echoes ("ambiguities") that sit a known distance from a much brighter object.</li>
+<li>Blobs next to a broadcasting ship: its wake or glare.</li>
+<li>Small detections (under about 60 m). Small craft often need not broadcast.</li>
+<li>Places where AIS reception is patchy. There, a missing signal means little.</li>
+</ul>
+<h2>4. Ask who it could be</h2>
+<p>For each remaining detection, the program lists vessels whose AIS stopped before the image and resumed after it.
+A vessel stays on the list only if it could have sailed from its last known position to the detection, and on to its
+next known position, over water, at a speed it has shown it can do.</p>
+<p>Each vessel left gets a score from three clues:</p>
+<ul>
+<li><b>Position.</b> Ships mostly carry on steadily. The closer the detection is to where steady sailing would
+have put the vessel, the better. Longer silences make this clue weaker.</li>
+<li><b>Length.</b> The radar gives a rough length (typical error 27 m, measured on matched ships).
+A 60 m blob is unlikely to be a 300 m tanker.</li>
+<li><b>Size and visibility.</b> Small vessels rarely show up as large detections.</li>
+</ul>
+<p>"None of these" is always an option, and often the likeliest. If two detections in one image both point to the
+same vessel, it can only be one of them, so the probabilities are worked out together.</p>
+<h2>5. Check it</h2>
+<p>The <a href="index.html#accuracy">accuracy figures</a> come from hiding ships whose identity is known and seeing
+whether the method finds them. Settings were tuned on scenes from 3 to 5 March and tested on scenes from 7 to 11 March.
+Silences were drawn from the real spread of AIS gaps in this data (most are under an hour).</p>
+<h2>What this cannot tell you</h2>
+<ul>
+<li>It cannot say why a vessel was not matched to AIS.</li>
+<li>It only knows vessels that appear in this AIS data at some point within about a day either side.</li>
+<li>The test hides ships that were sailing normally. A vessel avoiding attention may behave differently.</li>
+<li>Radar length is rough, and a detection may not be a ship at all.</li>
+<li>It covers nine days and one region.</li>
+</ul>
+<h2>Why no names</h2>
+<p>A wrong match would point at an innocent vessel. Candidates are shown only by type, rough length and probability.
+Routes on the maps are shortened and rounded.</p>
+<h2>Data and credit</h2>
+<p><small>Contains modified Copernicus Sentinel data 2026 (Sentinel-1, via Microsoft Planetary Computer).
+Contains data from the Danish Maritime Authority that is used in accordance with the conditions for the use of Danish public data
+(historical AIS, aisdata.ais.dk). Land mask: &copy; ESA WorldCover project 2021 / contains modified Copernicus Sentinel data (2021)
+processed by ESA WorldCover consortium, CC BY 4.0.</small></p>
+<p><small>Similar and earlier work: <a href="http://www.openoceanwatch.com/">OpenOceanWatch</a> (P. Heiselberg, DTU Space) flags
+detections without AIS in Danish waters. Global Fishing Watch matched radar detections to AIS worldwide
+(<a href="https://doi.org/10.1038/s41586-023-06825-8">Paolo et al. 2024</a>;
+<a href="https://doi.org/10.1038/s41598-022-23688-7">Kroodsma et al. 2022</a>).
+<a href="https://doi.org/10.3390/rs13010104">Rodger &amp; Guida 2021</a> corrected AIS positions for the moving-ship shift.
+<a href="https://doi.org/10.3390/s21082756">Galdelli et al. 2021</a> linked detections to AIS blackouts by nearest path, the closest
+earlier work to this page. <a href="https://doi.org/10.1126/sciadv.abq2109">Welch et al. 2022</a> studied AIS disabling.
+Full list in the <a href="https://github.com/woodyjeffay/ghost-ships#credits">README</a>.</small></p>
+</body></html>
